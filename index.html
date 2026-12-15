@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Signal Elite</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1017">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#0b1017;--p:#121a25;--l:#233044;--t:#e6edf5;--m:#8696aa;--g:#4ade80;--r:#f87171;--a:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;padding:max(14px,env(safe-area-inset-top)) 14px 40px;background:var(--bg);color:var(--t);font:14px/1.45 system-ui,sans-serif}
+h1{font:700 21px Georgia,serif;margin:6px 0 2px}.sub{color:var(--m);margin:0 0 14px;font-size:12px}
+.card{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.full{grid-column:1/-1}
+label{display:block;color:var(--m);font-size:12px}
+input,select{width:100%;margin-top:3px;padding:9px;background:var(--bg);color:var(--t);border:1px solid var(--l);border-radius:7px;font:inherit}
+input[type=checkbox]{width:auto;margin:0 6px 0 0}
+.chk{display:flex;align-items:center;color:var(--t)}
+.btns{display:flex;gap:8px;margin-bottom:12px}
+button{flex:1;padding:13px;border:0;border-radius:9px;font:700 15px system-ui;color:#08110c;cursor:pointer}
+#go{background:var(--g)}#stop{background:var(--r)}#clr{background:var(--a);flex:.6}
+button:disabled{opacity:.35}
+#acct{font-size:12px;color:var(--m);margin-bottom:8px}
+#log{height:180px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--m);white-space:pre-wrap}
+.h{font-weight:700;margin-bottom:6px}.h small{color:var(--m);font-weight:400}
+.tgl{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--m);padding:2px 0}.tgl.top{color:var(--t)}
+.buy{color:var(--g)}.sell{color:var(--r)}
+.sig{border-top:1px solid var(--l);padding:8px 0;font:12px/1.6 ui-monospace,Menlo,monospace}.sig:first-of-type{border:0}
+.tv{color:var(--a);text-decoration:none;font-size:12px;margin-left:6px}#tsnd{background:var(--a);flex:none}
+.sig .big{font:700 15px system-ui}.dim{color:var(--m)}.ok{color:var(--g)}.bad{color:var(--r)}
+</style></head><body>
+<h1>Signal Elite</h1>
+<p class="sub">Same sweep → MSS → FVG/OB → retrace strategy. Deriv is only the price feed and never trades. You place the trades yourself in MT5.</p>
+<div class="btns"><button id="go">Start</button><button id="stop" disabled>Stop</button><button id="clr">Clear</button></div>
+<div id="acct">Not running</div>
+<div class="card" id="sigs"></div>
+<div class="card" id="near"></div>
+<div class="card"><div class="grid">
+<label class="full">Deriv PAT token (market data only)<input id="token" type="password" autocomplete="off"></label>
+<label class="full">App ID (from developers.deriv.com, PAT type)<input id="appid" placeholder="paste App ID" autocapitalize="off" autocomplete="off"></label>
+<label>Account type<select id="atype"><option value="demo">Demo</option><option value="real">Real</option></select></label>
+<label>Account ID (optional)<input id="acc" placeholder="auto"></label>
+<label class="full">Pairs to scan (comma separated, MT5 names like EURUSD, XAUUSD)<input id="pairs" value="EURUSD,GBPUSD,USDJPY,AUDUSD,USDCAD,USDCHF,NZDUSD,EURGBP,EURJPY,GBPJPY,AUDJPY,EURAUD,GBPAUD,XAUUSD,XAGUSD,BTCUSD" autocapitalize="off" autocomplete="off"></label>
+<div class="full" style="display:flex;gap:16px;flex-wrap:wrap"><span style="color:var(--m);font-size:12px;width:100%">Modes to scan</span>
+<label class="chk"><input type="checkbox" id="on0" checked>DAY (H4/H1/M15/M5)</label>
+<label class="chk"><input type="checkbox" id="on1">SWING (D1/H4/H1/M30)</label>
+<label class="chk"><input type="checkbox" id="on2">SCALP (M30/M15/M5/M1)</label></div>
+<div class="full" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap"><span style="color:var(--m);font-size:12px">Show take profits</span>
+<label class="chk"><input type="checkbox" id="tp1" checked>TP1</label><label class="chk"><input type="checkbox" id="tp2" checked>TP2</label><label class="chk"><input type="checkbox" id="tp3" checked>TP3</label></div>
+<label>MA filter (H4)<select id="ma"><option value="reduce">Warn if against MA</option><option value="block">Block</option><option value="off">Off</option></select></label>
+<label>MA period<input id="man" type="number" value="200"></label>
+<label class="chk full"><input type="checkbox" id="snd" checked>Play a loud sound when a signal is valid</label>
+<button id="tsnd" class="full">Test sound and notification</button>
+</div></div>
+<div class="card" id="log"></div>
+<script>
+const $=id=>document.getElementById(id),now=()=>Math.floor(Date.now()/1000);
+const f=x=>{x=+x;return x>=1000?x.toFixed(2):x>=100?x.toFixed(3):x>=10?x.toFixed(4):x.toFixed(5)};
+const TFS={M1:60,M5:300,M15:900,M30:1800,H1:3600,H4:14400,D1:86400};
+const DEF=[['DAY',['H4','H1','M15','M5'],8],['SWING',['D1','H4','H1','M30'],72],['SCALP',['M30','M15','M5','M1'],3]];
+const S={liqN:3,entN:2,trN:3,flip:2,slb:0.3,wick:0.5,pb:1.0,minRR:1.0,back:true,late:true,on:false,busy:false};
+const P={},C={};let rid=0;
+function resetSetup(m){Object.assign(m,{tp1Sent:false,flipSent:false,late:false,tp1Ref:0,st:0,liq:0,liqT:0,sweepT:0,sweepExt:0,zLo:0,zHi:0,zType:'',setupT:0,fails:0,retryT:0,scaleCount:0})}
+const MODES=DEF.map(([name,t,exp])=>({name,exp,tfT:TFS[t[0]],tfL:TFS[t[1]],tfS:TFS[t[2]],tfE:TFS[t[3]]}));
+let MS=[],SIGS=[];
+const DS=(()=>{try{return JSON.parse(localStorage.getItem('cevd2')||'{}')}catch(e){return{}}})();
+try{SIGS=JSON.parse(localStorage.getItem('cevsig')||'[]')}catch(e){}
+const mk=(g,sym)=>{const d=MODES[g],m={grp:g,name:d.name,sym,exp:d.exp,tfT:d.tfT,tfL:d.tfL,tfS:d.tfS,tfE:d.tfE,on:true,dir:0,lastBar:0,flipCnt:0,flipBarT:0,paused:false,doneSweepT:DS[g+sym]||0};resetSetup(m);return m};
+const saveSigs=()=>{try{localStorage.setItem('cevsig',JSON.stringify(SIGS.slice(0,40)));localStorage.setItem('cevd2',JSON.stringify(DS))}catch(e){}};
+const log=t=>{const e=$('log');e.textContent+=new Date().toLocaleTimeString()+'  '+t+'\n';e.scrollTop=e.scrollHeight};
+const note=t=>log(t);
+const LN=()=>window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.LocalNotifications;let nid=1;
+let AC=null;function audioInit(){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}}
+function beep(){if(!$('snd').checked)return;try{audioInit();if(!AC)return;const t=AC.currentTime;[880,1175,880,1175,1568].forEach((fr,i)=>{const o=AC.createOscillator(),g=AC.createGain(),a=t+i*0.28;o.type='square';o.frequency.value=fr;g.gain.setValueAtTime(0.0001,a);g.gain.exponentialRampToValueAtTime(0.5,a+0.02);g.gain.exponentialRampToValueAtTime(0.0001,a+0.26);o.connect(g);g.connect(AC.destination);o.start(a);o.stop(a+0.27)})}catch(e){}}
+const tvUrl=s=>'https://www.tradingview.com/chart/?symbol='+encodeURIComponent((/BTC|ETH/.test(s)?'BITSTAMP':'OANDA')+':'+s.replace(/^(frx|cry)/,''));
+const tvLink=s=>`<a class="tv" href="${tvUrl(s)}" target="_blank" rel="noopener">open chart</a>`;
+function push(title,body,loud){if(loud)beep();try{navigator.vibrate&&navigator.vibrate([300,150,300,150,600])}catch(e){}
+const L=LN();if(L){try{L.schedule({notifications:[{id:(nid++)%2000000000,title,body,channelId:'signals'}]}).catch(()=>{})}catch(e){}}
+else{try{if(Notification.permission==='granted')new Notification(title,{body})}catch(e){}}}
+async function notifInit(){const L=LN();if(!L)return;try{await L.requestPermissions();await L.createChannel({id:'signals',name:'Signals',description:'Trade signals',importance:5,vibration:true})}catch(e){log('Notifications: '+e.message)}}
+const IDS=['token','appid','acc','atype','pairs','ma','man'],CK=['on0','on1','on2','tp1','tp2','tp3','snd'];
+try{const v=JSON.parse(localStorage.getItem('cevsv')||'{}');IDS.forEach(k=>{if(v[k]!=null)$(k).value=v[k]});CK.forEach(k=>{if(v[k]!=null)$(k).checked=v[k]})}catch(e){}
+const normSym=s=>{s=s.trim().replace(/[\/_\-]/g,'').toUpperCase();if(/^(FRX|CRY)/.test(s))return s.slice(0,3).toLowerCase()+s.slice(3);return/^(BTC|ETH|LTC|BCH)/.test(s)?'cry'+s:'frx'+s};
+function readCfg(){const v={};IDS.forEach(k=>v[k]=$(k).value);CK.forEach(k=>v[k]=$(k).checked);try{localStorage.setItem('cevsv',JSON.stringify(v))}catch(e){}
+Object.assign(S,{token:v.token.trim(),appId:v.appid.trim(),accId:v.acc.trim(),accType:v.atype,pairs:[...new Set(v.pairs.split(/[\s,;]+/).filter(Boolean).map(normSym))],ma:v.ma,maN:+v.man||200,tpOn:[v.tp1,v.tp2,v.tp3]})}
+// ---- Deriv connection (market data)
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function raw(o){S.nx=Math.max(Date.now(),S.nx||0)+150;const w=S.nx-150-Date.now();if(w>0)await sleep(w);
+return new Promise((r,j)=>{if(!S.ws||S.ws.readyState!==1)return j(new Error('socket closed'));const id=++rid;P[id]={r,j};try{S.ws.send(JSON.stringify({...o,req_id:id}))}catch(e){delete P[id];return j(e)}
+setTimeout(()=>{if(P[id]){delete P[id];try{S.ws&&S.ws.close()}catch(e){}S.ws=null;j(new Error('timeout, reconnecting'))}},20000)})}
+async function otpUrl(){const H={'Authorization':'Bearer '+S.token,'Deriv-App-ID':S.appId},B='https://api.derivws.com/trading/v1/options/accounts';
+let id=S.accId;
+if(!id){const r=await fetch(B,{headers:H}),j=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error('accounts HTTP '+r.status+' '+JSON.stringify(j.errors||j).slice(0,140));
+const a=Array.isArray(j.data)?j.data:(j.data&&(j.data.accounts||j.data.items))||[];
+const g=x=>x.account_id||x.loginid||x.id||x.accountId,t=x=>String(x.account_type||x.type||x.group||'').toLowerCase();
+const p=a.find(x=>t(x)===S.accType)||a.find(x=>(S.accType==='demo')===/^(DOT|VR)/i.test(String(g(x))))||a[0];
+id=p&&g(p);if(!id)throw new Error('no account found, type your Account ID: '+JSON.stringify(j).slice(0,140))}
+const r2=await fetch(B+'/'+id+'/otp',{method:'POST',headers:H}),j2=await r2.json().catch(()=>({}));
+if(!r2.ok||!j2.data||!j2.data.url)throw new Error('OTP HTTP '+r2.status+' '+JSON.stringify(j2.errors||j2).slice(0,140));
+S.acc={loginid:id,is_virtual:/\/ws\/demo/.test(j2.data.url)};return j2.data.url}
+function conn(){if(S.ws&&S.ws.readyState===1)return Promise.resolve();if(S.cp)return S.cp;
+S.cp=(async()=>{const url=await otpUrl();await new Promise((res,rej)=>{const w=new WebSocket(url);
+w.onmessage=e=>{const d=JSON.parse(e.data),p=P[d.req_id];if(p){delete P[d.req_id];d.error?p.j(new Error(d.error.message||d.error.code)):p.r(d)}};
+w.onclose=()=>{if(S.ws===w)S.ws=null;Object.keys(P).forEach(k=>{P[k].j(new Error('connection lost'));delete P[k]})};w.onerror=()=>rej(new Error('WebSocket failed to open'));w.onopen=()=>{S.ws=w;res()}})})();
+S.cp.then(()=>S.cp=null,()=>S.cp=null);return S.cp}
+async function req(o){await conn();try{return await raw(o)}catch(e){if(/rate/i.test(e.message)){await new Promise(r=>setTimeout(r,1500));return raw(o)}throw e}}
+async function load(sym,g,n){const b=Math.floor(now()/60),k=sym+g+n;if(C[k]&&C[k].b===b)return C[k].r;
+const r=await req({ticks_history:sym,adjust_start_time:1,count:n,end:'latest',style:'candles',granularity:g});
+const a=(r.candles||[]).map(c=>({time:c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close})).reverse();C[k]={b,r:a};return a}
+
+const PX={};async function price(sym){if(PX[sym]&&now()-PX[sym].t<4)return PX[sym];const r=await req({ticks_history:sym,count:1,end:'latest',style:'ticks'});
+const v=+r.history.prices[0],e=+(r.history.times&&r.history.times[0])||now();return PX[sym]={v,e,t:now()}}
+// ---- structure and strategy (same logic as the trading app)
+// ---- structure (index 0 = forming bar, 1 = last closed, same as the MQL5 EA)
+const isPivot=(r,i,n,hi)=>{for(let j=1;j<=n;j++){if(hi){if(r[i].high<=r[i-j].high||r[i].high<=r[i+j].high)return false}else if(r[i].low>=r[i-j].low||r[i].low>=r[i+j].low)return false}return true};
+const nextPivot=(r,tot,n,hi,from)=>{for(let i=Math.max(from,n+1);i<tot-n;i++)if(isPivot(r,i,n,hi))return i;return -1};
+const avgRange=(r,p=14)=>{let s=0;for(let i=1;i<=p;i++)s+=r[i].high-r[i].low;return s/p};
+const barShift=(r,t)=>{for(let i=0;i<r.length;i++)if(r[i].time<=t)return i;return -1};
+function trendBreak(r,tot,n){let d=0,sh=0,sl=0;for(let i=tot-1-2*n;i>=1;i--){const c=i+n;if(isPivot(r,c,n,true))sh=r[c].high;if(isPivot(r,c,n,false))sl=r[c].low;if(sh>0&&r[i].close>sh){d=1;sh=0}else if(sl>0&&r[i].close<sl){d=-1;sl=0}}return d}
+async function structTrend(m){const r=await load(m.sym,m.tfT,300);return r.length<60?0:trendBreak(r,r.length,S.trN)}
+async function maSide(m){if(S.ma==='off')return 0;const r=await load(m.sym,TFS.H4,400);if(r.length<S.maN+20)return 0;let e=r[r.length-1].close;const k=2/(S.maN+1);for(let i=r.length-2;i>=1;i--)e=r[i].close*k+e*(1-k);return r[1].close>e?1:-1}
+async function getTrend(m){const d=await structTrend(m);if(S.ma==='block'&&d!==0&&(await maSide(m))!==d)return 0;return d}
+async function confTrend(m){const raw=await getTrend(m);m.paused=false;
+if(m.dir!==0&&raw===-m.dir){const tb=Math.floor(now()/m.tfT)*m.tfT;if(tb!==m.flipBarT){m.flipBarT=tb;m.flipCnt++}return m.flipCnt>=S.flip?[raw,true]:[m.dir,false]}
+m.flipCnt=0;if(raw===0){if(m.dir===0)return[0,false];m.paused=true;return[m.dir,false]}return[raw,false]}
+async function findLiq(m,px){const r=await load(m.sym,m.tfL,300),tot=r.length,n=S.liqN;let found=false,best=0,i=n+1,cnt=0;
+while(cnt<6){i=nextPivot(r,tot,n,m.dir<0,i);if(i<0)break;cnt++;const lv=m.dir>0?r[i].low:r[i].high;let un=true;
+for(let k=0;k<i;k++){if(m.dir>0&&r[k].low<lv){un=false;break}if(m.dir<0&&r[k].high>lv){un=false;break}}
+if(un){if(m.dir>0&&lv<px&&(!found||lv>best)){best=lv;found=true}if(m.dir<0&&lv>px&&(!found||lv<best)){best=lv;found=true}}i++}
+return found?best:null}
+async function checkSweep(m){const r=await load(m.sym,m.tfS,8);
+for(let k=3;k>=1;k--){if(r[k].time+m.tfS<=m.liqT)continue;
+const sw=m.dir>0?(r[k].low<m.liq&&r[k].close>m.liq):(r[k].high>m.liq&&r[k].close<m.liq);if(!sw)continue;
+let ext=m.dir>0?r[k].low:r[k].high;for(let j=1;j<k;j++)ext=m.dir>0?Math.min(ext,r[j].low):Math.max(ext,r[j].high);
+m.sweepExt=ext;m.sweepT=r[k].time;return true}
+if(m.dir>0?r[1].close<m.liq:r[1].close>m.liq)m.liq=0;return false}
+function zoneOf(m,r,tot,k,sh){let lw=k;const lim=Math.min(sh+3,tot-6);
+for(let q=k;q<=lim;q++)if(m.dir>0?r[q].low<=r[lw].low:r[q].high>=r[lw].high)lw=q;
+let z=null,t='FVG';
+for(let j=k;j<lw&&!z;j++){if(j+2>=tot)break;if(m.dir>0&&r[j].low>r[j+2].high)z=[r[j+2].high,r[j].low];if(m.dir<0&&r[j].high<r[j+2].low)z=[r[j].high,r[j+2].low]}
+if(!z){t='OB';let o=lw;for(;o<=lw+4&&o<tot;o++){if(m.dir>0?r[o].close<r[o].open:r[o].close>r[o].open)break}if(o>lw+4||o>=tot)o=lw;z=[r[o].low,r[o].high]}
+return{lo:z[0],hi:z[1],t}}
+async function checkMSS(m){const r=await load(m.sym,m.tfE,500),tot=r.length,n=S.entN;let sh=barShift(r,m.sweepT);if(sh<0)sh=0;
+if(m.dir>0?r[1].close<m.sweepExt:r[1].close>m.sweepExt){resetSetup(m);return false}
+const p=nextPivot(r,tot,n,m.dir>0,n+1);if(p<0||p>sh+10)return false;
+const lvl=m.dir>0?r[p].high:r[p].low;if(!(m.dir>0?r[1].close>lvl:r[1].close<lvl))return false;
+for(let j=2;j<p;j++)if(m.dir>0?r[j].high>lvl:r[j].low<lvl)return false;
+const z=zoneOf(m,r,tot,1,sh);m.zLo=z.lo;m.zHi=z.hi;m.zType=z.t;
+if(m.zHi<=m.zLo){resetSetup(m);return false}
+if(m.dir>0?r[1].close<m.zLo:r[1].close>m.zHi){resetSetup(m);return false}return true}
+async function nearest(sym,g,n,dir,beyond){const r=await load(sym,g,300),tot=r.length;let best=0,i=n+1;
+while(true){i=nextPivot(r,tot,n,dir>0,i);if(i<0)break;const lv=dir>0?r[i].high:r[i].low;
+if(dir>0&&lv>beyond&&(!best||lv<best))best=lv;if(dir<0&&lv<beyond&&(!best||lv>best))best=lv;i++}return best}
+const scaleTp=tp=>{const q=[0,1,2].filter(i=>S.tpOn[i]);return tp[q.length>1?q[1]:q[0]]};
+async function targets(m,e,R){const d=m.dir,t=[0,0,0];
+t[0]=(await nearest(m.sym,m.tfE,S.entN,d,e+d*S.minRR*R))||e+d*Math.max(S.minRR,1)*R;
+t[1]=(await nearest(m.sym,m.tfS,S.liqN,d,t[0]))||t[0]+d*R;
+t[2]=(await nearest(m.sym,m.tfL,S.liqN,d,t[1]))||t[1]+d*R;return t}
+async function backfill(m,px){if(!S.back||m.dir===0)return false;
+const nE=Math.min(1500,Math.floor(m.exp*3600/m.tfE)+60),nS=Math.min(1500,Math.floor(m.exp*3600/m.tfS)+40);
+const rl=await load(m.sym,m.tfL,300),rs=await load(m.sym,m.tfS,nS),re=await load(m.sym,m.tfE,nE);
+const tl=rl.length,ts=rs.length,te=re.length,n=S.liqN,ne=S.entN,t0=now()-m.exp*3600;
+let bestLvl=0,bestExt=0,bestT=0,i=n+1,cnt=0;
+while(cnt<8){i=nextPivot(rl,tl,n,m.dir<0,i);if(i<0)break;cnt++;
+const lv=m.dir>0?rl[i].low:rl[i].high,tconf=rl[i-n].time+m.tfL;i++;
+let k=-1;for(let j=ts-1;j>=1;j--){if(rs[j].time<tconf)continue;if(m.dir>0?rs[j].low<lv:rs[j].high>lv){k=j;break}}
+if(k<0)continue;if(!(m.dir>0?rs[k].close>lv:rs[k].close<lv))continue;if(rs[k].time<t0||rs[k].time<=m.doneSweepT)continue;
+let ok=true,ext=m.dir>0?rs[k].low:rs[k].high;
+for(let j=k-1;j>=1;j--){if(m.dir>0){if(rs[j].close<lv){ok=false;break}ext=Math.min(ext,rs[j].low)}else{if(rs[j].close>lv){ok=false;break}ext=Math.max(ext,rs[j].high)}}
+if(!ok)continue;if(rs[k].time>bestT){bestT=rs[k].time;bestLvl=lv;bestExt=ext}}
+if(!bestT)return false;
+const sh=barShift(re,bestT);if(sh<3||sh>te-14)return false;
+for(let b=sh;b>=1;b--)if(m.dir>0?re[b].close<bestExt:re[b].close>bestExt)return false;
+let k=-1,lvl=0;
+for(let b=sh;b>=1;b--){const p=nextPivot(re,te,ne,m.dir>0,b+ne);if(p<0||p>sh+10)continue;
+const L=m.dir>0?re[p].high:re[p].low;if(!(m.dir>0?re[b].close>L:re[b].close<L))continue;
+let first=true;for(let j=b+1;j<p;j++)if(m.dir>0?re[j].high>L:re[j].low<L){first=false;break}
+if(!first)continue;k=b;lvl=L;break}
+if(k<0)return false;
+const z=zoneOf(m,re,te,k,sh);if(z.hi<=z.lo)return false;
+for(let b=k-1;b>=1;b--)if(m.dir>0?re[b].close<z.lo:re[b].close>z.hi)return false;
+let tp1=0,pi=ne+1;
+while(true){pi=nextPivot(re,te,ne,m.dir>0,pi);if(pi<0)break;
+if(pi>k){const l2=m.dir>0?re[pi].high:re[pi].low;if(m.dir>0&&l2>lvl&&(!tp1||l2<tp1))tp1=l2;if(m.dir<0&&l2<lvl&&(!tp1||l2>tp1))tp1=l2}pi++}
+if(tp1){for(let b=k;b>=1;b--)if(m.dir>0?re[b].high>=tp1:re[b].low<=tp1)return false;if(m.dir>0?px>=tp1:px<=tp1)return false}
+Object.assign(m,{liq:bestLvl,liqT:now(),sweepT:bestT,sweepExt:bestExt,zLo:z.lo,zHi:z.hi,zType:z.t,tp1Ref:tp1,late:S.late,setupT:bestT,fails:0,st:2});
+note(`${m.name} ${m.sym}: finished setup found (look-back), ${z.t} ${f(z.lo)}-${f(z.hi)}${tp1?', TP1 liq '+f(tp1):''}, waiting ${m.dir>0?'BUY':'SELL'}`);return true}
+async function onNewBar(m,px){const[tr]=await confTrend(m);if(tr===0)return;
+if(tr!==m.dir){resetSetup(m);m.dir=tr;m.flipCnt=0}
+if(m.st!==0&&m.setupT>0&&now()-m.setupT>m.exp*3600)resetSetup(m);
+if(m.st===0&&!(await backfill(m,px))){const c=await findLiq(m,px);
+if(c!==null&&(m.liq===0||(m.dir>0?c>m.liq:c<m.liq))){m.liq=c;m.liqT=now()}
+if(m.liq>0&&await checkSweep(m)){m.st=1;m.setupT=now();note(`${m.name} ${m.sym}: ${m.dir>0?'sell':'buy'}-side liquidity swept at ${f(m.liq)}, waiting MSS`)}}
+if(m.st===1){if(await checkMSS(m)){m.st=2;note(`${m.name} ${m.sym}: MSS confirmed, ${m.zType} ${f(m.zLo)}-${f(m.zHi)}, waiting retrace to ${m.dir>0?'BUY':'SELL'}`)}}
+else if(m.st===2){const r=await load(m.sym,m.tfE,20),c1=r[1].close;if(m.dir>0?c1<m.zLo:c1>m.zHi)resetSetup(m)}}
+
+// ---- signals
+const pipOf=s=>/JPY/.test(s)?0.01:/XAU/.test(s)?0.1:/XAG/.test(s)?0.01:/BTC|ETH/.test(s)?1:0.0001;
+const pp=(d,s)=>d==null?'-':(d/pipOf(s)).toFixed(1)+(/BTC|ETH/.test(s)?' pts':' pips');
+const nm=s=>s.replace(/^(frx|cry)/,'');
+async function upd(m){const r=await load(m.sym,m.tfE,30);if(r.length>15)m.atr=avgRange(r)}
+async function makeSignal(m,px){const re=await load(m.sym,m.tfE,30),atr=avgRange(re);if(!(atr>0))return false;
+const sl=m.dir>0?m.zLo-S.slb*atr:m.zHi+S.slb*atr,R=Math.abs(px-sl);if(!(R>0))return false;
+const tp=await targets(m,px,R),sel=[0,1,2].filter(i=>S.tpOn[i]),against=S.ma!=='off'&&(await maSide(m))===-m.dir;
+const s={id:Date.now(),t:now(),sym:m.sym,mode:m.name,dir:m.dir,entry:px,sl,R,zt:m.zType,tps:sel.map(i=>({n:i+1,p:tp[i],hit:false})),against,st:'active'};
+SIGS.unshift(s);DS[m.grp+m.sym]=m.sweepT;m.doneSweepT=m.sweepT;resetSetup(m);saveSigs();
+const title=`${s.dir>0?'BUY':'SELL'} ${nm(s.sym)} now (${s.mode})`,body=`Entry ${f(px)} | SL ${f(sl)} | `+s.tps.map(x=>'TP'+x.n+' '+f(x.p)).join(' | ')+(against?' | against H4 MA':'');
+log(title+' | '+body);push(title,body,true);return true}
+async function checkSignal(m,px){if(now()<m.retryT||m.paused)return;
+if(!(px<=m.zHi&&px>=m.zLo)){let late=false;
+if(m.late&&m.tp1Ref>0&&(m.dir>0?px>m.zHi:px<m.zLo)){const r=await load(m.sym,m.tfE,30),buf=S.slb*avgRange(r),slc=m.dir>0?m.zLo-buf:m.zHi+buf,risk=Math.abs(px-slc),rew=m.dir>0?m.tp1Ref-px:px-m.tp1Ref;if(rew>0&&risk>0&&rew>=S.minRR*risk)late=true}
+if(!late)return}
+if(!(await makeSignal(m,px))){m.fails++;m.retryT=now()+10;if(m.fails>=5)resetSetup(m)}}
+async function run(m){if(m.dead)return;const bt=Math.floor(now()/m.tfE)*m.tfE;
+if(bt!==m.lastBar){const p=await price(m.sym);m.lastBar=bt;m.px=p.v;m.closed=now()-p.e>1500;if(!m.closed){await onNewBar(m,p.v);await upd(m)}}
+else if(m.st===2&&!m.closed){const p=await price(m.sym);m.px=p.v;m.closed=now()-p.e>1500}
+if(m.st===2&&!m.closed)await checkSignal(m,m.px)}
+async function trackSigs(){for(const s of SIGS){if(s.st!=='active'&&s.st!=='tp')continue;
+if(now()-s.t>172800){if(s.st==='active')s.st='expired';else s.st='done';continue}
+const px=(await price(s.sym)).v,d=s.dir,hitSl=d>0?px<=s.sl:px>=s.sl;
+s.tps.forEach(x=>{if(!x.hit&&(d>0?px>=x.p:px<=x.p)){x.hit=true;if(s.st==='active')s.st='tp';push(`TP${x.n} hit ${nm(s.sym)}`,`${d>0?'BUY':'SELL'} ${nm(s.sym)} reached TP${x.n} at ${f(x.p)}`);log(`${nm(s.sym)} TP${x.n} reached`)}});
+if(s.tps.length&&s.tps.every(x=>x.hit))s.st='done';
+else if(hitSl){const any=s.tps.some(x=>x.hit);s.st=any?'done':'sl';push(`SL hit ${nm(s.sym)}`,`${d>0?'BUY':'SELL'} ${nm(s.sym)} stop at ${f(s.sl)}`);log(`${nm(s.sym)} stop loss touched`)}}
+saveSigs()}
+// ---- ranking: which market is closest to a signal
+const tgtOf=m=>m.st===0&&m.liq>0?m.liq:m.st===2?(m.dir>0?m.zHi:m.zLo):0;
+const dist=m=>{const t=tgtOf(m);if(!t||!m.px)return null;if(m.st===2&&m.px<=m.zHi&&m.px>=m.zLo)return 0;return Math.abs(m.px-t)};
+const rank=m=>{const d=dist(m);return[m.st===2?3:m.st===1?2:m.dir?1:0,-(d==null||!(m.atr>0)?1e9:d/m.atr)]};
+const cmp=(x,y)=>{const a=rank(x),b=rank(y);return b[0]-a[0]||b[1]-a[1]};
+const eta=(d,m)=>{if(d==null||!(m.atr>0))return'';if(d===0)return'now';const s=Math.pow(1.6*d/m.atr,2)*m.tfE;return'~'+(s<90?'<2m':s<5400?Math.round(s/60)+'m':s<172800?(s/3600).toFixed(1)+'h':'>2d')};
+const liveSt=()=>MS.filter(m=>m.dir&&!m.dead&&!m.closed).sort(cmp);
+function stLine(m){const d=dist(m),stage=m.st===0?'waiting sweep':m.st===1?'swept, waiting MSS':'waiting retrace';
+const tg=m.st===0?(m.liq>0?`liquidity ${f(m.liq)}`:'scanning'):m.st===2?`${m.zType} ${f(m.zLo)}-${f(m.zHi)}`:'';
+return `<b class="${m.dir>0?'buy':'sell'}">${m.dir>0?'BUY':'SELL'}</b> ${nm(m.sym)}${tvLink(m.sym)} · ${m.name} · ${stage}${tg?' · '+tg:''}${d==null?'':' · '+(d===0?'in zone':pp(d,m.sym)+' away '+eta(d,m))}`}
+async function refreshNear(){for(const m of liveSt().slice(0,6)){try{const p=await price(m.sym);m.px=p.v}catch(e){}}}
+const stTxt={active:'waiting for TP',tp:'TP reached, still open',sl:'stop loss hit',done:'finished',expired:'expired'};
+function sigHtml(s){const buy=s.dir>0,pip=x=>pp(Math.abs(x-s.entry),s.sym);
+return `<div class="sig"><div class="big"><span class="${buy?'buy':'sell'}">${buy?'BUY':'SELL'}</span> ${nm(s.sym)} <span class="dim">· ${s.mode} · ${new Date(s.t*1000).toLocaleString()}</span>${tvLink(s.sym)}</div>
+<div>Entry ${f(s.entry)} · SL ${f(s.sl)} <span class="dim">(${pip(s.sl)})</span></div>
+<div>${s.tps.map(x=>`<span class="${x.hit?'ok':''}">TP${x.n} ${f(x.p)} <span class="dim">(${pip(x.p)}, ${(Math.abs(x.p-s.entry)/s.R).toFixed(1)}R)${x.hit?' ✓':''}</span></span>`).join(' · ')}</div>
+<div class="dim">${s.zt} entry${s.against?' · against H4 MA':''} · <span class="${s.st==='sl'?'bad':s.st==='tp'||s.st==='done'?'ok':''}">${stTxt[s.st]||s.st}</span></div></div>`}
+function ui(){const live=liveSt().slice(0,6);
+$('near').innerHTML='<div class="h">Closest to a signal <small>(distance in pips · time is a rough estimate)</small></div>'+(live.length?live.map((m,i)=>`<div class="tgl${i?'':' top'}">${stLine(m)}</div>`).join(''):`<div class="tgl">${S.on?'Nothing close yet':'Press Start'}</div>`);
+$('sigs').innerHTML='<div class="h">Signals</div>'+(SIGS.length?SIGS.slice(0,8).map(sigHtml).join(''):'<div class="tgl">None yet. You will get a notification when all conditions line up.</div>');
+const a=S.acc||{},c=MS.filter(m=>m.closed).length,d=MS.filter(m=>m.dead).length;
+$('acct').textContent=S.on?`Scanning ${MS.length-d} markets${c?' · '+c+' closed':''}${d?' · '+d+' unavailable':''} · last scan ${new Date().toLocaleTimeString()}`:'Not running'}
+async function loop(){if(!S.on||S.busy)return;S.busy=true;S.lastRun=now();
+try{await conn();
+for(const m of MS){try{await run(m);m.errN=0}catch(e){if(/timeout|socket|connection|WebSocket|rate/i.test(e.message))throw e;
+m.errN=(m.errN||0)+1;if(m.errN===1)log(`${nm(m.sym)} ${m.name}: ${e.message}`);if(m.errN>=3){m.dead=true;log(`${nm(m.sym)} ${m.name} skipped (unavailable)`)}}}
+await refreshNear();await trackSigs();ui()}catch(e){log('Error: '+e.message)}S.lastRun=now();if(now()-(S.nt||0)>60){S.nt=now();const b=liveSt()[0];bgNote(`Last scan ${new Date().toLocaleTimeString()}`+(b?` · closest: ${nm(b.sym)} ${b.dir>0?'BUY':'SELL'}`:''))}S.busy=false}
+async function bg(on){try{const B=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.BackgroundMode;if(!B)return;
+if(on){let p={};try{p=await B.requestNotificationsPermission()}catch(e){}
+if(p.notifications&&p.notifications!=='granted'){log('Background mode needs notification permission. Allow notifications for this app in phone settings, then press Stop and Start.');return}
+await B.enable({title:'Signal Elite',text:'Scanning markets',disableWebViewOptimization:true});
+try{if(B.disableWebViewOptimizations)await B.disableWebViewOptimizations()}catch(e){}
+try{if(B.requestDisableBatteryOptimizations)await B.requestDisableBatteryOptimizations()}catch(e){}
+setTimeout(async()=>{try{const a=await B.isActive();log(a.activated?'Background service is active':'Background service is NOT active. Check notification permission and battery settings.')}catch(e){}},3000)}
+else await B.disable()}catch(e){log('Background mode: '+e.message)}}
+async function bgNote(text){try{const B=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.BackgroundMode;if(B&&B.updateNotification)await B.updateNotification({text})}catch(e){}}
+function stopTick(){try{S.wk&&S.wk.terminate()}catch(e){}S.wk=null;clearInterval(S.timer)}
+function tick(){if(!S.on)return;const n=now();if(n-(S.lastRun||0)<8)return;
+if(S.lastRun&&n-S.lastRun>120)log(`Scan resumed after ${Math.round((n-S.lastRun)/60)} min without running (phone asleep or restricted)`);loop()}
+function startTick(){stopTick();try{S.wk=new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(1)},5000)'],{type:'text/javascript'})));S.wk.onmessage=tick}catch(e){S.wk=null}
+S.timer=setInterval(tick,10000)}
+function btn(){$('go').disabled=S.on;$('stop').disabled=!S.on}
+$('go').onclick=async()=>{audioInit();readCfg();
+if(!S.token){log('Enter your Deriv PAT token');return}
+if(!/^[A-Za-z0-9_-]{6,}$/.test(S.appId)||S.appId==='1089'){log('Enter your own App ID from developers.deriv.com (register a PAT app).');return}
+if(!S.tpOn.some(Boolean)){log('Tick at least one take profit');return}
+MS=[];MODES.forEach((d,g)=>{if($('on'+g).checked)S.pairs.forEach(s=>MS.push(mk(g,s)))});
+if(!MS.length){log('Tick a mode and enter at least one pair');return}
+try{await conn();try{navigator.wakeLock.request('screen').then(w=>S.wl=w)}catch(e){}
+try{Notification.requestPermission()}catch(e){}notifInit();bg(true);
+S.on=true;btn();log(`Scanning ${S.pairs.length} pairs, ${MS.length} setups`);startTick();loop()}catch(e){log('Start failed: '+e.message)}};
+$('stop').onclick=()=>{try{S.wl&&S.wl.release()}catch(e){}bg(false);S.on=false;stopTick();btn();ui();log('Stopped')};
+$('clr').onclick=()=>{if(confirm('Clear the signal history?')){SIGS=[];saveSigs();ui()}};
+document.addEventListener('visibilitychange',()=>{if(S.on&&document.visibilityState==='visible'){try{navigator.wakeLock.request('screen').then(w=>S.wl=w)}catch(e){}S.busy=false;S.ws=null;loop()}});
+if('serviceWorker' in navigator&&!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()))navigator.serviceWorker.register('sw.js').catch(()=>{});
+$('tsnd').onclick=()=>{audioInit();beep();push('Test signal','This is how a valid signal alert sounds')};
+ui();
+</script></body></html>
